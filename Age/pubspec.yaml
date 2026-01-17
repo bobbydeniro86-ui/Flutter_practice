@@ -1,0 +1,29 @@
+name: age
+description: Minimal relative time tracker.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+  shared_preferences: ^2.2.2
+  uuid: ^3.0.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_launcher_icons: ^0.10.0
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+
+# Configuration for flutter_launcher_icons (run locally to generate platform icons)
+flutter_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon.png"

@@ -1,0 +1,11 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-deps
+.packages
+build/
+ios/Pods/
+.idea/
+*.iml
+*.log
+android/.gradle/
+android/app/build/

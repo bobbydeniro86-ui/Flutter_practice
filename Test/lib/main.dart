@@ -6,9 +6,23 @@ import 'state/app_state.dart';
 import 'ui/main_screen.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  final state = await AppState.load();
-  runApp(ArithmeticApp(state: state));
+  // Catch all Flutter framework errors
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('FlutterError: ${details.exception}\n${details.stack}');
+  };
+
+  // Catch all async errors not caught elsewhere
+  runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      final state = await AppState.load();
+      runApp(ArithmeticApp(state: state));
+    },
+    (error, stack) {
+      debugPrint('Uncaught error: $error\n$stack');
+    },
+  );
 }
 
 class ArithmeticApp extends StatefulWidget {
@@ -21,26 +35,41 @@ class ArithmeticApp extends StatefulWidget {
 
 class _ArithmeticAppState extends State<ArithmeticApp> {
   Timer? _pacedTimer;
+  bool _disposed = false;
 
   AppState get _state => widget.state;
 
   @override
   void initState() {
     super.initState();
+    // Listen for state changes to resync timer when paused state changes
+    _state.addListener(_onStateChanged);
     _syncTimer();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _pacedTimer?.cancel();
-    _state.dispose();
+    _pacedTimer = null;
+    _state.removeListener(_onStateChanged);
+    // Note: Don't dispose _state here - it's owned by the widget
     super.dispose();
   }
 
+  void _onStateChanged() {
+    if (_disposed || !mounted) return;
+    // Resync timer when pause state changes
+    _syncTimer();
+  }
+
   void _syncTimer() {
+    if (_disposed) return;
     _pacedTimer?.cancel();
+    _pacedTimer = null;
     if (_state.mode == UsageMode.paced && !_state.paused) {
       _pacedTimer = Timer.periodic(_state.interval.duration, (_) {
+        if (_disposed || _state.isDisposed) return;
         _state.advance();
       });
     }

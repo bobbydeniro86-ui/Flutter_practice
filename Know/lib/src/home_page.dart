@@ -358,7 +358,7 @@ class _VocabHomePageState extends State<VocabHomePage> {
       buffer.writeln('KNOW APP - DATA BACKUP');
       buffer.writeln('Generated: ${DateTime.now()}');
       buffer.writeln('Total Lists: ${_lists.length}');
-      buffer.writeln('\n' + '=' * 50 + '\n');
+      buffer.writeln('\n${'=' * 50}\n');
 
       for (var list in _lists) {
         buffer.writeln('List: ${list.name}');
@@ -368,10 +368,10 @@ class _VocabHomePageState extends State<VocabHomePage> {
         for (var word in list.words) {
           buffer.writeln('  - ${word.word}');
         }
-        buffer.writeln('\n' + '-' * 50 + '\n');
+        buffer.writeln('\n${'-' * 50}\n');
       }
 
-      buffer.writeln('\n' + '=' * 50);
+      buffer.writeln('\n${'=' * 50}');
       buffer.writeln('RAW JSON DATA (for restore):');
       buffer.writeln('=' * 50 + '\n');
       buffer.writeln(prettyJson);

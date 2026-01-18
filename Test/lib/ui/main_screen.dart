@@ -14,9 +14,19 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   final Set<int> _activePointers = {};
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _activePointers.clear();
+    super.dispose();
+  }
 
   void _handleTwoFingerTapIfApplicable() {
-    final inherited = InheritedAppState.of(context);
+    if (_disposed || !mounted) return;
+    final inherited = InheritedAppState.maybeOf(context);
+    if (inherited == null) return; // Guard: no state available
     if (_activePointers.length == 2) {
       inherited.state.togglePauseByTwoFingerTap();
       inherited.onTickConfigChanged();
@@ -25,7 +35,13 @@ class _MainScreenState extends State<MainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final inherited = InheritedAppState.of(context);
+    final inherited = InheritedAppState.maybeOf(context);
+    if (inherited == null) {
+      // Defensive: show loading state if inherited state not yet available
+      return const CupertinoPageScaffold(
+        child: Center(child: CupertinoActivityIndicator()),
+      );
+    }
     final state = inherited.state;
 
     return CupertinoPageScaffold(
@@ -68,8 +84,13 @@ class _MainScreenState extends State<MainScreen> {
           _handleTwoFingerTapIfApplicable();
           _activePointers.remove(e.pointer);
         },
+        onPointerCancel: (e) {
+          // Clear stale pointer if cancelled without up event
+          _activePointers.remove(e.pointer);
+        },
         child: GestureDetector(
           onVerticalDragEnd: (_) {
+            if (_disposed || state.isDisposed) return;
             if (state.mode == UsageMode.manual) {
               state.advance();
             }

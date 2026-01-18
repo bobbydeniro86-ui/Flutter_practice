@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 import 'services/tree_service.dart';
+import 'services/diary_service.dart';
 import 'screens/tree_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await TreeService.initHive();
+  try {
+    await TreeService.initHive();
+    await DiaryService.initHive();
 
-  // Initialize sample data on first run
-  final treeService = TreeService();
-  await treeService.initializeSampleData();
+    // Initialize sample data on first run
+    final treeService = TreeService();
+    await treeService.initializeSampleData();
+  } catch (_) {
+    // Continue launching even if storage init fails
+  }
 
   runApp(const TrackerApp());
 }

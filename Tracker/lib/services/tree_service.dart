@@ -7,28 +7,55 @@ class TreeService {
   static const String _metaBoxName = 'tree_meta';
 
   static Future<void> initHive() async {
-    await Hive.initFlutter();
-    Hive.registerAdapter(TreeNodeAdapter());
-    await Hive.openBox<TreeNode>(_boxName);
-    await Hive.openBox(_metaBoxName);
+    try {
+      await Hive.initFlutter();
+      Hive.registerAdapter(TreeNodeAdapter());
+      if (!Hive.isBoxOpen(_boxName)) {
+        await Hive.openBox<TreeNode>(_boxName);
+      }
+      if (!Hive.isBoxOpen(_metaBoxName)) {
+        await Hive.openBox(_metaBoxName);
+      }
+    } catch (e) {
+      // Fail-safe: ensure boxes exist or app can still run read-only
+      // In case of initialization failure, subsequent guards will avoid crashes.
+    }
   }
 
   Box<TreeNode> _getBox() {
+    if (!Hive.isBoxOpen(_boxName)) {
+      try {
+        Hive.openBox<TreeNode>(_boxName);
+      } catch (_) {}
+    }
     return Hive.box<TreeNode>(_boxName);
   }
 
   Box _getMetaBox() {
+    if (!Hive.isBoxOpen(_metaBoxName)) {
+      try {
+        Hive.openBox(_metaBoxName);
+      } catch (_) {}
+    }
     return Hive.box(_metaBoxName);
   }
 
   // Get all nodes as a flat list
   List<TreeNode> getAllNodes() {
-    return _getBox().values.toList();
+    try {
+      return _getBox().values.toList();
+    } catch (_) {
+      return const <TreeNode>[];
+    }
   }
 
   // Get node by ID
   TreeNode? getNode(String id) {
-    return _getBox().get(id);
+    try {
+      return _getBox().get(id);
+    } catch (_) {
+      return null;
+    }
   }
 
   // Get root nodes (nodes without parents)
@@ -44,11 +71,13 @@ class TreeService {
     final parent = getNode(parentId);
     if (parent == null) return [];
 
-    final children = parent.childrenIds
-        .map((id) => getNode(id))
-        .where((node) => node != null)
-        .cast<TreeNode>()
-        .toList();
+    final children = <TreeNode>[];
+    for (final id in List<String>.from(parent.childrenIds)) {
+      final child = getNode(id);
+      if (child != null) {
+        children.add(child);
+      }
+    }
 
     children.sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
     return children;
@@ -73,12 +102,14 @@ class TreeService {
   // Get flattened visible tree (respecting collapse states)
   List<TreeNode> getFlattenedVisibleTree() {
     final result = <TreeNode>[];
-    final roots = getRootNodes();
-
-    for (var root in roots) {
-      _flattenNode(root, result);
+    try {
+      final roots = getRootNodes();
+      for (var root in roots) {
+        _flattenNode(root, result);
+      }
+    } catch (_) {
+      // Return whatever we have accumulated; avoid crashing UI
     }
-
     return result;
   }
 
@@ -100,29 +131,40 @@ class TreeService {
 
     // Calculate order index
     int orderIndex = 0;
-    if (parentId != null) {
-      final siblings = getChildren(parentId);
-      orderIndex = siblings.length;
-    } else {
-      final roots = getRootNodes();
-      orderIndex = roots.length;
+    try {
+      if (parentId != null && getNode(parentId) != null) {
+        final siblings = getChildren(parentId);
+        orderIndex = siblings.length;
+      } else {
+        // Parent invalid → treat as root
+        parentId = null;
+        final roots = getRootNodes();
+        orderIndex = roots.length;
+      }
+    } catch (_) {
+      parentId = null;
+      orderIndex = 0;
     }
 
     final node = TreeNode(
       id: id,
-      text: text,
+      text: text.trim(),
       parentId: parentId,
       orderIndex: orderIndex,
     );
 
-    await _getBox().put(id, node);
+    try {
+      await _getBox().put(id, node);
+    } catch (_) {}
 
     // Update parent's children list
     if (parentId != null) {
       final parent = getNode(parentId);
       if (parent != null) {
         parent.addChild(id);
-        await _getBox().put(parentId, parent);
+        try {
+          await _getBox().put(parentId, parent);
+        } catch (_) {}
       }
     }
 
@@ -133,8 +175,10 @@ class TreeService {
   Future<void> updateNodeText(String nodeId, String newText) async {
     final node = getNode(nodeId);
     if (node != null) {
-      node.updateText(newText);
-      await _getBox().put(nodeId, node);
+      node.updateText(newText.trim());
+      try {
+        await _getBox().put(nodeId, node);
+      } catch (_) {}
     }
   }
 
@@ -143,18 +187,27 @@ class TreeService {
     final node = getNode(nodeId);
     if (node != null) {
       node.toggleCollapse();
-      await _getBox().put(nodeId, node);
+      try {
+        await _getBox().put(nodeId, node);
+      } catch (_) {}
     }
   }
 
   // Delete node and all descendants
   Future<void> deleteNode(String nodeId) async {
+    await _deleteNodeRecursive(nodeId, <String>{});
+  }
+
+  Future<void> _deleteNodeRecursive(String nodeId, Set<String> visited) async {
+    if (visited.contains(nodeId)) return; // prevent cycles
+    visited.add(nodeId);
+
     final node = getNode(nodeId);
     if (node == null) return;
 
     // Recursively delete all children
-    for (var childId in List.from(node.childrenIds)) {
-      await deleteNode(childId);
+    for (var childId in List<String>.from(node.childrenIds)) {
+      await _deleteNodeRecursive(childId, visited);
     }
 
     // Remove from parent's children list
@@ -162,12 +215,16 @@ class TreeService {
       final parent = getNode(node.parentId!);
       if (parent != null) {
         parent.removeChild(nodeId);
-        await _getBox().put(node.parentId!, parent);
+        try {
+          await _getBox().put(node.parentId!, parent);
+        } catch (_) {}
       }
     }
 
     // Delete the node itself
-    await _getBox().delete(nodeId);
+    try {
+      await _getBox().delete(nodeId);
+    } catch (_) {}
   }
 
   // Move node to a new parent
@@ -176,7 +233,7 @@ class TreeService {
     if (node == null) return;
 
     // Prevent moving a node to be a child of itself or its descendants
-    if (newParentId != null && _isDescendant(nodeId, newParentId)) {
+    if (newParentId != null && (newParentId == nodeId || _isDescendant(nodeId, newParentId))) {
       return;
     }
 
@@ -185,7 +242,9 @@ class TreeService {
       final oldParent = getNode(node.parentId!);
       if (oldParent != null) {
         oldParent.removeChild(nodeId);
-        await _getBox().put(node.parentId!, oldParent);
+        try {
+          await _getBox().put(node.parentId!, oldParent);
+        } catch (_) {}
       }
     }
 
@@ -201,7 +260,9 @@ class TreeService {
       final newParent = getNode(newParentId);
       if (newParent != null) {
         newParent.addChild(nodeId);
-        await _getBox().put(newParentId, newParent);
+        try {
+          await _getBox().put(newParentId, newParent);
+        } catch (_) {}
       }
     } else {
       final roots = getRootNodes();
@@ -209,7 +270,9 @@ class TreeService {
     }
 
     node.modifiedAt = DateTime.now();
-    await _getBox().put(nodeId, node);
+    try {
+      await _getBox().put(nodeId, node);
+    } catch (_) {}
   }
 
   // Check if targetId is a descendant of ancestorId
@@ -230,15 +293,19 @@ class TreeService {
       final node = getNode(nodeIds[i]);
       if (node != null) {
         node.orderIndex = i;
-        await _getBox().put(nodeIds[i], node);
+        try {
+          await _getBox().put(nodeIds[i], node);
+        } catch (_) {}
       }
     }
   }
 
   // Clear all data
   Future<void> clearAll() async {
-    await _getBox().clear();
-    await _getMetaBox().clear();
+    try {
+      await _getBox().clear();
+      await _getMetaBox().clear();
+    } catch (_) {}
   }
 
   // Get statistics
@@ -261,17 +328,21 @@ class TreeService {
 
   // Initialize with sample data (for testing)
   Future<void> initializeSampleData() async {
-    if (getAllNodes().isNotEmpty) return;
+    try {
+      if (getAllNodes().isNotEmpty) return;
 
-    final root1 = await createNode(text: 'Root Item 1');
-    final root2 = await createNode(text: 'Root Item 2');
+      final root1 = await createNode(text: 'Root Item 1');
+      final root2 = await createNode(text: 'Root Item 2');
 
-    final child1_1 = await createNode(text: 'Child 1.1', parentId: root1.id);
-    await createNode(text: 'Child 1.2', parentId: root1.id);
+      final child1_1 = await createNode(text: 'Child 1.1', parentId: root1.id);
+      await createNode(text: 'Child 1.2', parentId: root1.id);
 
-    await createNode(text: 'Grandchild 1.1.1', parentId: child1_1.id);
-    await createNode(text: 'Grandchild 1.1.2', parentId: child1_1.id);
+      await createNode(text: 'Grandchild 1.1.1', parentId: child1_1.id);
+      await createNode(text: 'Grandchild 1.1.2', parentId: child1_1.id);
 
-    await createNode(text: 'Child 2.1', parentId: root2.id);
+      await createNode(text: 'Child 2.1', parentId: root2.id);
+    } catch (_) {
+      // Ignore sample data failures
+    }
   }
 }

@@ -32,8 +32,19 @@ class InheritedAppState extends InheritedWidget {
 
   static InheritedAppState of(BuildContext context) {
     final InheritedAppState? result = context.dependOnInheritedWidgetOfExactType<InheritedAppState>();
-    assert(result != null, 'No InheritedAppState found in context');
-    return result!;
+    if (result == null) {
+      throw FlutterError(
+        'InheritedAppState.of() called with a context that does not contain an InheritedAppState.\n'
+        'No InheritedAppState ancestor could be found starting from the context that was passed '
+        'to InheritedAppState.of().\n'
+        'The context used was: $context',
+      );
+    }
+    return result;
+  }
+
+  static InheritedAppState? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<InheritedAppState>();
   }
 
   @override
@@ -51,18 +62,24 @@ class AppState extends ChangeNotifier {
   static const _keySolutionMode = 'solution_mode';
   static const _keySolutionFadeMs = 'solution_fade_ms';
 
+  // Defaults for recovery
+  static const _defaultOperators = {Operator.add};
+  static const _defaultDigits = {DigitSize.d2};
+  static const _defaultInterval = PaceInterval.s100;
+  static const _defaultSolutionFade = Duration(milliseconds: 100);
+
   UsageMode mode = UsageMode.manual;
   bool paused = false;
-  PaceInterval interval = PaceInterval.s100;
+  PaceInterval interval = _defaultInterval;
 
   // Settings
-  final Set<Operator> operators = {Operator.add};
-  Set<DigitSize> aDigits = {DigitSize.d2};
-  Set<DigitSize> bDigits = {DigitSize.d2};
+  final Set<Operator> operators = {..._defaultOperators};
+  Set<DigitSize> aDigits = {..._defaultDigits};
+  Set<DigitSize> bDigits = {..._defaultDigits};
   bool sameRange = false;
   bool subtractionNonNegative = false;
   SolutionMode solutionMode = SolutionMode.none;
-  Duration solutionFade = const Duration(milliseconds: 100);
+  Duration solutionFade = _defaultSolutionFade;
 
   // Current
   final ExpressionGenerator _gen = ExpressionGenerator();
@@ -70,17 +87,38 @@ class AppState extends ChangeNotifier {
   Expression? _previous;
   bool _showingSolution = false;
   Timer? _solutionTimer;
+  bool _disposed = false;
 
   Expression? get current => _current;
   Expression? get previous => _previous;
   bool get showingSolution => _showingSolution;
+  bool get isDisposed => _disposed;
 
   static Future<AppState> load() async {
-    final prefs = await SharedPreferences.getInstance();
     final state = AppState();
-    state._restoreFromPrefs(prefs);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state._restoreFromPrefs(prefs);
+    } catch (e, stack) {
+      // Log but continue with defaults - persistence failure shouldn't crash app
+      debugPrint('AppState.load: Failed to restore preferences: $e\n$stack');
+    }
     state.generateInitial();
     return state;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _solutionTimer?.cancel();
+    _solutionTimer = null;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return; // Prevent post-dispose notifications
+    super.notifyListeners();
   }
 
   void generateInitial() {
@@ -89,12 +127,14 @@ class AppState extends ChangeNotifier {
   }
 
   void advance() {
+    if (_disposed) return;
     if (solutionMode == SolutionMode.briefFade && _current != null) {
       _previous = _current;
       _showingSolution = true;
       notifyListeners();
       _solutionTimer?.cancel();
       _solutionTimer = Timer(solutionFade, () {
+        if (_disposed) return; // Guard against post-dispose callback
         _showingSolution = false;
         _current = _gen.next(_cfg());
         notifyListeners();
@@ -106,7 +146,9 @@ class AppState extends ChangeNotifier {
   }
 
   void refreshAfterSettings() {
+    if (_disposed) return;
     _solutionTimer?.cancel();
+    _solutionTimer = null;
     _showingSolution = false;
     _previous = null;
     _current = _gen.next(_cfg());
@@ -148,13 +190,15 @@ class AppState extends ChangeNotifier {
   }
 
   void setADigits(Set<DigitSize> sizes) {
-    aDigits = sizes;
+    // Guard: never allow empty set
+    aDigits = sizes.isNotEmpty ? sizes : {..._defaultDigits};
     notifyListeners();
     unawaited(_persist());
   }
 
   void setBDigits(Set<DigitSize> sizes) {
-    bDigits = sizes;
+    // Guard: never allow empty set
+    bDigits = sizes.isNotEmpty ? sizes : {..._defaultDigits};
     notifyListeners();
     unawaited(_persist());
   }
@@ -178,7 +222,11 @@ class AppState extends ChangeNotifier {
   }
 
   void setSolutionFade(Duration d) {
-    solutionFade = d;
+    // Clamp to reasonable range: 50ms - 2000ms
+    final clamped = Duration(
+      milliseconds: d.inMilliseconds.clamp(50, 2000),
+    );
+    solutionFade = clamped;
     notifyListeners();
     unawaited(_persist());
   }
@@ -233,25 +281,31 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_keyMode, mode.index);
-    await prefs.setInt(_keyIntervalMs, interval.duration.inMilliseconds);
-    await prefs.setStringList(
-      _keyOperators,
-      operators.map((o) => o.index.toString()).toList(),
-    );
-    await prefs.setStringList(
-      _keyADigits,
-      aDigits.map((d) => d.index.toString()).toList(),
-    );
-    await prefs.setStringList(
-      _keyBDigits,
-      bDigits.map((d) => d.index.toString()).toList(),
-    );
-    await prefs.setBool(_keySameRange, sameRange);
-    await prefs.setBool(_keySubtractionNonNegative, subtractionNonNegative);
-    await prefs.setInt(_keySolutionMode, solutionMode.index);
-    await prefs.setInt(_keySolutionFadeMs, solutionFade.inMilliseconds);
+    if (_disposed) return; // Don't persist if disposed
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_keyMode, mode.index);
+      await prefs.setInt(_keyIntervalMs, interval.duration.inMilliseconds);
+      await prefs.setStringList(
+        _keyOperators,
+        operators.map((o) => o.index.toString()).toList(),
+      );
+      await prefs.setStringList(
+        _keyADigits,
+        aDigits.map((d) => d.index.toString()).toList(),
+      );
+      await prefs.setStringList(
+        _keyBDigits,
+        bDigits.map((d) => d.index.toString()).toList(),
+      );
+      await prefs.setBool(_keySameRange, sameRange);
+      await prefs.setBool(_keySubtractionNonNegative, subtractionNonNegative);
+      await prefs.setInt(_keySolutionMode, solutionMode.index);
+      await prefs.setInt(_keySolutionFadeMs, solutionFade.inMilliseconds);
+    } catch (e, stack) {
+      // Log but don't crash - persistence failure is non-fatal
+      debugPrint('AppState._persist: Failed to save preferences: $e\n$stack');
+    }
   }
 
   PaceInterval _intervalFromMillis(int? ms) {

@@ -61,6 +61,11 @@ class _AgeHomePageState extends State<AgeHomePage> {
   List<int> get _years => List<int>.generate(
       DateMath.maxYear - DateMath.minYear + 1, (int i) => DateMath.minYear + i);
 
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    setState(fn);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -136,7 +141,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
         }
       }
 
-      setState(() {
+      _safeSetState(() {
         _events = migratedEvents;
         _referenceDate = DateMath.stripTime(ref);
         _loading = false;
@@ -144,7 +149,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       _syncControllers(_referenceDate, animate: false);
     } catch (_) {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _loading = false;
         });
         await _showMessage('Failed to load data');
@@ -175,6 +180,12 @@ class _AgeHomePageState extends State<AgeHomePage> {
         }
       });
     }
+    if (!_dayController.hasClients ||
+        !_monthController.hasClients ||
+        !_yearController.hasClients) {
+      return;
+    }
+
     if (animate && mounted) {
       _dayController.animateToItem(dayIndex,
           duration: const Duration(milliseconds: 150), curve: Curves.easeOut);
@@ -202,7 +213,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       return;
     }
 
-    setState(() {
+    _safeSetState(() {
       _isSaving = true;
     });
 
@@ -223,7 +234,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
     final EventRecord newEvent =
         _store.createEvent(draft.name, draft.date).copyWith(order: newOrder);
     final List<EventRecord> previousEvents = _events;
-    setState(() {
+    _safeSetState(() {
       _events = draft.addOnTop
           ? <EventRecord>[newEvent, ..._events]
           : <EventRecord>[..._events, newEvent];
@@ -232,14 +243,14 @@ class _AgeHomePageState extends State<AgeHomePage> {
       await _store.saveEvents(_events);
     } catch (_) {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _events = previousEvents;
         });
         await _showMessage('Failed to save event');
       }
     } finally {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _isSaving = false;
         });
       }
@@ -257,7 +268,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       return;
     }
     final EventRecord originalEvent = _events[index];
-    setState(() {
+    _safeSetState(() {
       _isSaving = true;
       _events[index] =
           _events[index].copyWith(name: draft.name, date: draft.date);
@@ -266,14 +277,14 @@ class _AgeHomePageState extends State<AgeHomePage> {
       await _store.saveEvents(_events);
     } catch (_) {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _events[index] = originalEvent;
         });
         await _showMessage('Failed to save event');
       }
     } finally {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _isSaving = false;
         });
       }
@@ -674,8 +685,12 @@ class _AgeHomePageState extends State<AgeHomePage> {
     };
 
     final String jsonStr = jsonEncode(payload);
-    await Clipboard.setData(ClipboardData(text: jsonStr));
-    await _showMessage('Exported to clipboard');
+    try {
+      await Clipboard.setData(ClipboardData(text: jsonStr));
+      await _showMessage('Exported to clipboard');
+    } catch (_) {
+      await _showMessage('Failed to access clipboard');
+    }
   }
 
   Future<void> _importEvents() async {
@@ -761,7 +776,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       ),
     );
 
-    if (raw == null || raw.isEmpty) return;
+    if (!mounted || raw == null || raw.isEmpty) return;
 
     final List<EventRecord> previousEvents = _events;
     final DateTime previousRef = _referenceDate;
@@ -789,7 +804,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
         }
       }
 
-      setState(() {
+      _safeSetState(() {
         _isSaving = true;
         _events = imported;
         if (importedRef != null) {
@@ -806,7 +821,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       await _showMessage('Import successful');
     } catch (_) {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _events = previousEvents;
           _referenceDate = previousRef;
         });
@@ -814,7 +829,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
       }
     } finally {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _isSaving = false;
         });
       }
@@ -1111,7 +1126,7 @@ class _AgeHomePageState extends State<AgeHomePage> {
     }
 
     // Update _events list to match new order
-    setState(() {
+    _safeSetState(() {
       _isSaving = true;
       _events = updatedEvents;
     });
@@ -1121,14 +1136,14 @@ class _AgeHomePageState extends State<AgeHomePage> {
     } catch (_) {
       if (mounted) {
         // Restore previous state on failure
-        setState(() {
+        _safeSetState(() {
           _events = sortedEvents;
         });
         await _showMessage('Failed to save new order');
       }
     } finally {
       if (mounted) {
-        setState(() {
+        _safeSetState(() {
           _isSaving = false;
         });
       }
@@ -1294,6 +1309,11 @@ class _EventEditorDialogState extends State<_EventEditorDialog> {
   bool _nameValidationFailed = false;
   bool _addOnTop = false;
 
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    setState(fn);
+  }
+
   List<int> get _years => List<int>.generate(
       DateMath.maxYear - DateMath.minYear + 1, (int i) => DateMath.minYear + i);
 
@@ -1384,7 +1404,7 @@ class _EventEditorDialogState extends State<_EventEditorDialog> {
                 cursorColor: AppColors.primaryText,
                 onChanged: (String value) {
                   if (value.trim().isNotEmpty) {
-                    setState(() {
+                    _safeSetState(() {
                       _nameValidationFailed = false;
                     });
                   }
@@ -1404,7 +1424,7 @@ class _EventEditorDialogState extends State<_EventEditorDialog> {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
-                    setState(() {
+                    _safeSetState(() {
                       _addOnTop = !_addOnTop;
                     });
                   },

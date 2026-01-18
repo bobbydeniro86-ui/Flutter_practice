@@ -4,6 +4,9 @@ import 'expression.dart';
 
 enum DigitSize { d1, d2, d3, d4 }
 
+/// Absolute fallback expression if all generation fails
+const _fallbackExpression = Expression(a: 12, b: 34, op: Operator.add);
+
 class GeneratorConfig {
   final Set<Operator> operators;
   final Set<DigitSize> aDigits;
@@ -41,14 +44,17 @@ class ExpressionGenerator {
   ExpressionGenerator({Random? rng}) : _rng = rng ?? Random();
 
   Expression next(GeneratorConfig config) {
-    final ops = config.operators.isEmpty ? {Operator.add, Operator.subtract, Operator.multiply, Operator.divide} : config.operators;
+    // Guard: ensure we have at least one operator
+    final ops = config.operators.isEmpty
+        ? {Operator.add, Operator.subtract, Operator.multiply, Operator.divide}
+        : config.operators;
     final shuffledOps = ops.toList()..shuffle(_rng);
     for (final op in shuffledOps) {
       final expr = _tryGenerateForOperator(config, op);
       if (expr != null) return expr;
     }
-    // Fallback: force addition with widened ranges
-    return _forceAddition(config);
+    // Fallback: force addition with widened ranges (with max iterations)
+    return _forceAddition(config) ?? _fallbackExpression;
   }
 
   Expression? _tryGenerateForOperator(GeneratorConfig cfg, Operator op) {
@@ -95,8 +101,10 @@ class ExpressionGenerator {
     return null;
   }
 
-  Expression _forceAddition(GeneratorConfig cfg) {
-    while (true) {
+  Expression? _forceAddition(GeneratorConfig cfg) {
+    // Add max iterations to prevent infinite loop in edge cases
+    const maxAttempts = 500;
+    for (var i = 0; i < maxAttempts; i++) {
       final a = _sampleOperand(cfg.normalizedADigits);
       final b = _sampleOperand(cfg.normalizedBDigits);
       if (_isTrivialPair(cfg, a, b, Operator.add)) continue;
@@ -105,10 +113,13 @@ class ExpressionGenerator {
         return Expression(a: pair.$1, b: pair.$2, op: Operator.add);
       }
     }
+    return null; // Give up after max attempts, caller uses fallback
   }
 
   int _sampleOperand(Set<DigitSize> sizes) {
-    final list = sizes.toList()..sort((a, b) => a.index.compareTo(b.index));
+    // Guard: default to 2-digit if empty
+    final safeSizes = sizes.isNotEmpty ? sizes : {DigitSize.d2};
+    final list = safeSizes.toList()..sort((a, b) => a.index.compareTo(b.index));
     final size = list[_rng.nextInt(list.length)];
     final (min, max) = switch (size) {
       DigitSize.d1 => (0, 9),

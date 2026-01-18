@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -5,6 +6,9 @@ import 'dart:convert';
 import '../models/tree_node.dart';
 import '../services/tree_service.dart';
 import '../widgets/tree_item_widget.dart';
+import '../styles/app_colors.dart';
+import '../components/action_row.dart';
+import 'diary_screen.dart';
 
 class TreeScreen extends StatefulWidget {
   const TreeScreen({super.key});
@@ -32,53 +36,55 @@ class _TreeScreenState extends State<TreeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF000000),
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF000000),
+        backgroundColor: AppColors.background,
         elevation: 0,
-        titleSpacing: 16,
+        titleSpacing: 24,
         title: const Text(
           'Lists',
           style: TextStyle(
-            color: Color(0xFFFFFFFF),
+            color: AppColors.primaryText,
             fontSize: 18,
             fontWeight: FontWeight.w300,
             letterSpacing: 0.3,
           ),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.more_vert, size: 20, color: Color(0xFF999999)),
+          CupertinoButton(
+            padding: EdgeInsets.zero,
             onPressed: _showMainMenu,
-            style: IconButton.styleFrom(
-              overlayColor: Colors.transparent,
+            child: const Icon(
+              CupertinoIcons.ellipsis_vertical,
+              size: 18,
+              color: AppColors.secondaryText,
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 4),
         ],
       ),
       body: _visibleNodes.isEmpty
           ? Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.account_tree_outlined,
+                children: const [
+                  Icon(
+                    CupertinoIcons.list_bullet_indent,
                     size: 48,
-                    color: Color(0xFF333333),
+                    color: AppColors.accent,
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
+                  SizedBox(height: 12),
+                  Text(
                     'No items yet',
                     style: TextStyle(
-                      color: Color(0xFF666666),
+                      color: AppColors.secondaryText,
                       fontSize: 14,
                       fontWeight: FontWeight.w300,
                       letterSpacing: 0.3,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
+                  SizedBox(height: 4),
+                  Text(
                     'Tap + to add your first item',
                     style: TextStyle(
                       color: Color(0xFF4d4d4d),
@@ -91,384 +97,288 @@ class _TreeScreenState extends State<TreeScreen> {
             )
           : LayoutBuilder(
               builder: (context, constraints) {
-                // Calculate max depth among visible nodes
                 int maxDepth = 0;
                 for (var node in _visibleNodes) {
                   final depth = _treeService.getDepth(node.id);
                   if (depth > maxDepth) maxDepth = depth;
                 }
-                
-                // Calculate minimum width needed:
-                // - Left padding (16px from ListView)
-                // - Indent columns: (maxDepth + 1) * 30px (ancestors + connector)
-                // - Content area: ~120px minimum for readable text
-                // - Small buffer: 20px
+
                 final indentWidth = (maxDepth + 1) * 30.0;
                 final contentMinWidth = 120.0;
-                final totalMinWidth = 16.0 + indentWidth + contentMinWidth + 20.0;
-                
-                // Use screen width if tree fits, otherwise use calculated minimum
-                final scrollableWidth = totalMinWidth > constraints.maxWidth 
-                    ? totalMinWidth 
+                final totalMinWidth =
+                    16.0 + indentWidth + contentMinWidth + 20.0;
+
+                final scrollableWidth = totalMinWidth > constraints.maxWidth
+                    ? totalMinWidth
                     : constraints.maxWidth;
-                
+
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   child: SizedBox(
                     width: scrollableWidth,
                     child: ListView.builder(
-                      padding: const EdgeInsets.only(bottom: 80, left: 16, top: 8),
+                      padding:
+                          const EdgeInsets.only(bottom: 80, left: 16, top: 8),
                       itemCount: _visibleNodes.length,
                       itemBuilder: (context, index) {
-                final node = _visibleNodes[index];
-                final depth = _treeService.getDepth(node.id);
-                
-                // Determine if this is the last child of its parent
-                bool isLastChild = false;
-                if (node.parentId != null) {
-                  final parent = _treeService.getNode(node.parentId!);
-                  if (parent != null) {
-                    final siblings = _treeService.getChildren(parent.id);
-                    isLastChild = siblings.isNotEmpty && 
-                                  siblings.last.id == node.id;
-                  }
-                } else {
-                  // Root node - check if last root
-                  final roots = _treeService.getRootNodes();
-                  isLastChild = roots.isNotEmpty && roots.last.id == node.id;
-                }
-                
-                // Build ancestor isLastChild list for proper line drawing
-                final ancestorIsLastChild = <bool>[];
-                
-                // Traverse from node to root, building the list
-                TreeNode? current = node;
-                final ancestors = <TreeNode>[];
-                
-                // Collect all ancestors first
-                while (current != null && current.parentId != null) {
-                  current = _treeService.getNode(current.parentId!);
-                  if (current != null) {
-                    ancestors.insert(0, current);
-                  }
-                }
-                
-                // Now determine isLastChild for each ancestor
-                for (final ancestor in ancestors) {
-                  if (ancestor.parentId != null) {
-                    final grandparent = _treeService.getNode(ancestor.parentId!);
-                    if (grandparent != null) {
-                      final siblings = _treeService.getChildren(grandparent.id);
-                      ancestorIsLastChild.add(
-                        siblings.isNotEmpty && siblings.last.id == ancestor.id,
-                      );
-                    }
-                  } else {
-                    // Ancestor is a root
-                    final roots = _treeService.getRootNodes();
-                    ancestorIsLastChild.add(
-                      roots.isNotEmpty && roots.last.id == ancestor.id,
-                    );
-                  }
-                }
-                
-                return TreeItemWidget(
-                  key: ValueKey('${node.id}_${isLastChild}_${ancestorIsLastChild.join('_')}'),
-                  node: node,
-                  depth: depth,
-                  treeService: _treeService,
-                  onChanged: _loadTree,
-                  isLastChild: isLastChild,
-                  ancestorIsLastChild: ancestorIsLastChild,
+                        final node = _visibleNodes[index];
+                        final depth = _treeService.getDepth(node.id);
+
+                        bool isLastChild = false;
+                        if (node.parentId != null) {
+                          final parent = _treeService.getNode(node.parentId!);
+                          if (parent != null) {
+                            final siblings =
+                                _treeService.getChildren(parent.id);
+                            isLastChild = siblings.isNotEmpty &&
+                                siblings.last.id == node.id;
+                          }
+                        } else {
+                          final roots = _treeService.getRootNodes();
+                          isLastChild =
+                              roots.isNotEmpty && roots.last.id == node.id;
+                        }
+
+                        final ancestorIsLastChild = <bool>[];
+                        TreeNode? current = node;
+                        final ancestors = <TreeNode>[];
+
+                        while (current != null && current.parentId != null) {
+                          current = _treeService.getNode(current.parentId!);
+                          if (current != null) {
+                            ancestors.insert(0, current);
+                          }
+                        }
+
+                        for (final ancestor in ancestors) {
+                          if (ancestor.parentId != null) {
+                            final grandparent =
+                                _treeService.getNode(ancestor.parentId!);
+                            if (grandparent != null) {
+                              final siblings =
+                                  _treeService.getChildren(grandparent.id);
+                              ancestorIsLastChild.add(
+                                siblings.isNotEmpty &&
+                                    siblings.last.id == ancestor.id,
+                              );
+                            }
+                          } else {
+                            final roots = _treeService.getRootNodes();
+                            ancestorIsLastChild.add(
+                              roots.isNotEmpty && roots.last.id == ancestor.id,
+                            );
+                          }
+                        }
+
+                        return TreeItemWidget(
+                          key: ValueKey(
+                              '${node.id}_${isLastChild}_${ancestorIsLastChild.join('_')}'),
+                          node: node,
+                          depth: depth,
+                          treeService: _treeService,
+                          onChanged: _loadTree,
+                          isLastChild: isLastChild,
+                          ancestorIsLastChild: ancestorIsLastChild,
+                        );
+                      },
+                    ),
+                  ),
                 );
               },
             ),
-          ),
-        );
-              },
-            ),
-      floatingActionButton: SizedBox(
-        width: 48,
-        height: 48,
-        child: FloatingActionButton(
-          onPressed: _addRootItem,
-          backgroundColor: const Color(0xFF1a1a1a),
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(
-              color: Color(0xFF333333),
-              width: 1,
-            ),
-          ),
-          child: const Icon(
-            Icons.add,
-            color: Color(0xFFFFFFFF),
-            size: 20,
-          ),
-        ),
-      ),
     );
   }
 
   void _addRootItem() {
     final controller = TextEditingController();
-    
-    showDialog(
+
+    showCupertinoModalPopup<void>(
       context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0C0C0C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-        title: const Text(
-          'Add Root Item',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 15,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 0.3,
-          ),
-        ),
-        content: SizedBox(
-          width: 280,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(height: 1, color: const Color(0xFF1C1C1C)),
-              const SizedBox(height: 12),
-              TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: null,
-          style: const TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 14,
-            fontWeight: FontWeight.w300,
-          ),
-          decoration: InputDecoration(
-            hintText: 'Enter text...',
-            hintStyle: const TextStyle(
-              color: Color(0xFF8C8C8C),
-              fontWeight: FontWeight.w300,
-            ),
-            filled: true,
-            fillColor: const Color(0xFF0C0C0C),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Color(0xFF1C1C1C),
-                width: 0.7,
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Color(0xFF1C1C1C),
-                width: 0.7,
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Color(0x4DFFFFFF),
-                width: 0.7,
-              ),
-            ),
-          ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: Color(0xFF8C8C8C),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+      builder: (ctx) {
+        final viewInsets = MediaQuery.viewInsetsOf(ctx);
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: viewInsets.bottom + 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: CupertinoPopupSurface(
+                isSurfacePainted: true,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Container(
+                    color: AppColors.card,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            'Add Root',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.primaryText,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w300,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(height: 1, color: AppColors.cardOutline),
+                        const SizedBox(height: 12),
+                        CupertinoTextField(
+                          controller: controller,
+                          placeholder: 'Enter text...',
+                          autofocus: true,
+                          maxLines: null,
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                          style: const TextStyle(
+                            color: AppColors.primaryText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w300,
+                          ),
+                          placeholderStyle: const TextStyle(
+                            color: AppColors.secondaryText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w300,
+                          ),
+                          cursorColor: AppColors.primaryText,
+                          decoration: BoxDecoration(
+                            color: AppColors.background,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.cardOutline),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ActionRow(
+                          label: 'Add',
+                          color: AppColors.primaryText,
+                          onTap: () async {
+                            if (controller.text.trim().isNotEmpty) {
+                              await _treeService.createNode(
+                                  text: controller.text.trim());
+                              if (ctx.mounted) {
+                                Navigator.pop(ctx);
+                                _loadTree();
+                              }
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        ActionRow(
+                          label: 'Cancel',
+                          color: AppColors.secondaryText,
+                          onTap: () => Navigator.pop(ctx),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () async {
-                    if (controller.text.trim().isNotEmpty) {
-                      await _treeService.createNode(text: controller.text.trim());
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        _loadTree();
-                      }
-                    }
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Add',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   void _showMainMenu() {
-    showDialog(
+    showCupertinoModalPopup<void>(
       context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0C0C0C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-        title: const Text(
-          'Menu',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 15,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 0.3,
-          ),
-        ),
-        content: SizedBox(
-          width: 300,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(height: 1, color: const Color(0xFF1C1C1C)),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _showStats();
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Statistics',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+      builder: (ctx) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 270),
+          child: CupertinoPopupSurface(
+            isSurfacePainted: true,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                color: AppColors.card,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'Menu',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w300,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: AppColors.cardOutline),
+                    const SizedBox(height: 8),
+                    ActionRow(
+                      label: 'Add Root',
+                      color: AppColors.primaryText,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _addRootItem();
+                      },
+                    ),
+                    ActionRow(
+                      label: 'Diary',
+                      color: AppColors.primaryText,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        Navigator.push(
+                          context,
+                          CupertinoPageRoute(
+                            builder: (context) => const DiaryScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    ActionRow(
+                      label: 'Statistics',
+                      color: AppColors.primaryText,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showStats();
+                      },
+                    ),
+                    ActionRow(
+                      label: 'Import',
+                      color: AppColors.primaryText,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _importData();
+                      },
+                    ),
+                    ActionRow(
+                      label: 'Export',
+                      color: AppColors.primaryText,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _exportData();
+                      },
+                    ),
+                    ActionRow(
+                      label: 'Delete All',
+                      color: AppColors.destructive,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _clearAll();
+                      },
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _importData();
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Import',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _exportData();
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Export',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _clearAll();
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Delete All',
-                    style: TextStyle(
-                      color: Color(0xFF8b6b6b),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                ),
-              ),
-          ],
+            ),
           ),
         ),
       ),
@@ -477,70 +387,57 @@ class _TreeScreenState extends State<TreeScreen> {
 
   void _showStats() {
     final stats = _treeService.getStats();
-    
-    showDialog(
+
+    showCupertinoModalPopup<void>(
       context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0C0C0C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-        title: const Text(
-          'Statistics',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 15,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 0.3,
-          ),
-        ),
-        content: SizedBox(
-          width: 280,
-          child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(height: 1, color: const Color(0xFF1C1C1C)),
-            const SizedBox(height: 12),
-            _buildStatRow('Total Items', stats['totalNodes'].toString()),
-            _buildStatRow('Root Items', stats['rootNodes'].toString()),
-            _buildStatRow('Max Depth', stats['maxDepth'].toString()),
-            _buildStatRow('Visible Items', _visibleNodes.length.toString()),
-          ],
-          ),
-        ),
-        actions: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Close',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+      builder: (ctx) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 280),
+          child: CupertinoPopupSurface(
+            isSurfacePainted: true,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                color: AppColors.card,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'Statistics',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w300,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: AppColors.cardOutline),
+                    const SizedBox(height: 12),
+                    _buildStatRow('Total Items', stats['totalNodes'].toString()),
+                    _buildStatRow('Root Items', stats['rootNodes'].toString()),
+                    _buildStatRow('Max Depth', stats['maxDepth'].toString()),
+                    _buildStatRow(
+                        'Visible Items', _visibleNodes.length.toString()),
+                    const SizedBox(height: 8),
+                    ActionRow(
+                      label: 'Close',
+                      color: AppColors.primaryText,
+                      onTap: () => Navigator.pop(ctx),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -554,7 +451,7 @@ class _TreeScreenState extends State<TreeScreen> {
           Text(
             label,
             style: const TextStyle(
-              color: Color(0xFF8C8C8C),
+              color: AppColors.secondaryText,
               fontSize: 14,
               fontWeight: FontWeight.w300,
               letterSpacing: 0.3,
@@ -563,7 +460,7 @@ class _TreeScreenState extends State<TreeScreen> {
           Text(
             value,
             style: const TextStyle(
-              color: Color(0xFFFFFFFF),
+              color: AppColors.primaryText,
               fontSize: 14,
               fontWeight: FontWeight.w300,
               letterSpacing: 0.3,
@@ -574,477 +471,344 @@ class _TreeScreenState extends State<TreeScreen> {
     );
   }
 
-  void _importData() async {
+  void _importData() {
     final controller = TextEditingController();
-    
-    showDialog(
+
+    showCupertinoModalPopup<void>(
       context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0C0C0C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-        title: const Text(
-          'Import Data',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 15,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 0.3,
-          ),
-        ),
-        content: SizedBox(
-          width: 340,
-          child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(height: 1, color: const Color(0xFF1C1C1C)),
-            const SizedBox(height: 12),
-            const Text(
-              'Paste exported data below:',
-              style: TextStyle(
-                color: Color(0xFF8C8C8C),
-                fontSize: 13,
-                fontWeight: FontWeight.w300,
-                letterSpacing: 0.3,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              maxLines: 4,
-              style: const TextStyle(
-                color: Color(0xFFFFFFFF),
-                fontSize: 12,
-                fontWeight: FontWeight.w300,
-                fontFamily: 'monospace',
-              ),
-              decoration: InputDecoration(
-                hintText: 'Paste JSON data...',
-                hintStyle: const TextStyle(
-                  color: Color(0xFF8C8C8C),
-                  fontWeight: FontWeight.w300,
-                  fontSize: 12,
-                ),
-                filled: true,
-                fillColor: const Color(0xFF0C0C0C),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(
-                    color: Color(0xFF1C1C1C),
-                    width: 0.7,
-                  ),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(
-                    color: Color(0xFF1C1C1C),
-                    width: 0.7,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: const BorderSide(
-                    color: Color(0x4DFFFFFF),
-                    width: 0.7,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          ),
-        ),
-        actions: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: Color(0xFF8C8C8C),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+      builder: (ctx) {
+        final viewInsets = MediaQuery.viewInsetsOf(ctx);
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: viewInsets.bottom + 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: CupertinoPopupSurface(
+                isSurfacePainted: true,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Container(
+                    color: AppColors.card,
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            'Import Data',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppColors.primaryText,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w300,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(height: 1, color: AppColors.cardOutline),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Paste exported data below:',
+                          style: TextStyle(
+                            color: AppColors.secondaryText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w300,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 100,
+                          child: CupertinoTextField(
+                            controller: controller,
+                            placeholder: 'Paste JSON data...',
+                            autofocus: true,
+                            maxLines: null,
+                            textAlignVertical: TextAlignVertical.top,
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                            style: const TextStyle(
+                              color: AppColors.primaryText,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w300,
+                              fontFamily: 'monospace',
+                            ),
+                            placeholderStyle: const TextStyle(
+                              color: AppColors.secondaryText,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w300,
+                            ),
+                            cursorColor: AppColors.primaryText,
+                            decoration: BoxDecoration(
+                              color: AppColors.background,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.cardOutline),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ActionRow(
+                          label: 'Import',
+                          color: AppColors.primaryText,
+                          onTap: () async {
+                            try {
+                              final jsonData = controller.text.trim();
+                              if (jsonData.isEmpty) {
+                                throw Exception('No data provided');
+                              }
+
+                              final decoded = jsonDecode(jsonData);
+                              if (decoded is! List) {
+                                throw Exception('Invalid format: expected a list');
+                              }
+
+                              // Clear existing data first
+                              await _treeService.clearAll();
+
+                              final box = Hive.box<TreeNode>('tree_nodes');
+
+                              for (final item in decoded) {
+                                if (item is! Map) continue;
+
+                                final id = item['id'];
+                                final text = (item['text'] ?? '').toString();
+                                final parentId = item['parentId'];
+                                final childrenRaw = item['childrenIds'];
+
+                                if (id is! String) continue; // require valid id
+
+                                final childrenIds = (childrenRaw is List)
+                                    ? childrenRaw.whereType<String>().toList()
+                                    : <String>[];
+
+                                bool isCollapsed = false;
+                                final collapsedRaw = item['isCollapsed'];
+                                if (collapsedRaw is bool) {
+                                  isCollapsed = collapsedRaw;
+                                }
+
+                                int orderIndex = 0;
+                                final orderRaw = item['orderIndex'];
+                                if (orderRaw is int) {
+                                  orderIndex = orderRaw;
+                                } else if (orderRaw is String) {
+                                  orderIndex = int.tryParse(orderRaw) ?? 0;
+                                }
+
+                                DateTime? createdAt;
+                                DateTime? modifiedAt;
+                                try {
+                                  final c = item['createdAt'];
+                                  if (c is String) createdAt = DateTime.tryParse(c);
+                                } catch (_) {}
+                                try {
+                                  final m = item['modifiedAt'];
+                                  if (m is String) modifiedAt = DateTime.tryParse(m);
+                                } catch (_) {}
+
+                                final node = TreeNode(
+                                  id: id,
+                                  text: text,
+                                  parentId: parentId is String ? parentId : null,
+                                  childrenIds: childrenIds,
+                                  isCollapsed: isCollapsed,
+                                  orderIndex: orderIndex,
+                                  createdAt: createdAt,
+                                  modifiedAt: modifiedAt,
+                                );
+
+                                try {
+                                  await box.put(node.id, node);
+                                } catch (_) {}
+                              }
+
+                              if (ctx.mounted) {
+                                Navigator.pop(ctx);
+                                _loadTree();
+                                _showMessage('Data imported successfully');
+                              }
+                            } catch (e) {
+                              if (ctx.mounted) {
+                                Navigator.pop(ctx);
+                                _showMessage('Import failed');
+                              }
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        ActionRow(
+                          label: 'Cancel',
+                          color: AppColors.secondaryText,
+                          onTap: () => Navigator.pop(ctx),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () async {
-                    try {
-                      final jsonData = controller.text.trim();
-                      if (jsonData.isEmpty) {
-                        throw Exception('No data provided');
-                      }
-                      
-                      final List<dynamic> decoded = jsonDecode(jsonData);
-                      
-                      // Clear existing data
-                      await _treeService.clearAll();
-                      
-                      // Get Hive box and import nodes
-                      final box = Hive.box<TreeNode>('tree_nodes');
-                      for (final nodeData in decoded) {
-                        final node = TreeNode(
-                          id: nodeData['id'],
-                          text: nodeData['text'],
-                          parentId: nodeData['parentId'],
-                          childrenIds: List<String>.from(nodeData['childrenIds'] ?? []),
-                          isCollapsed: nodeData['isCollapsed'] ?? false,
-                          orderIndex: nodeData['orderIndex'] ?? 0,
-                          createdAt: DateTime.parse(nodeData['createdAt']),
-                          modifiedAt: DateTime.parse(nodeData['modifiedAt']),
-                        );
-                        
-                        await box.put(node.id, node);
-                      }
-                      
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        _loadTree();
-                        
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Data imported successfully',
-                              style: TextStyle(
-                                color: Color(0xFFFFFFFF),
-                                fontWeight: FontWeight.w300,
-                              ),
-                            ),
-                            backgroundColor: Color(0xFF1C1C1C),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        
-                        showDialog(
-                          context: context,
-                          barrierColor: Colors.transparent,
-                          builder: (context) => AlertDialog(
-                            backgroundColor: const Color(0xFF0C0C0C),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-                            contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-                            titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-                            title: const Text(
-                              'Import Failed',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Color(0xFFFFFFFF),
-                                fontSize: 15,
-                                fontWeight: FontWeight.w300,
-                              ),
-                            ),
-                            content: SizedBox(
-                              width: 280,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Container(height: 1, color: const Color(0xFF1C1C1C)),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    'Invalid data format: ${e.toString()}',
-                                    style: const TextStyle(
-                                      color: Color(0xFF8C8C8C),
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w300,
-                                      letterSpacing: 0.3,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            actions: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: TextButton(
-                                      onPressed: () => Navigator.pop(context),
-                                      style: TextButton.styleFrom(
-                                        alignment: Alignment.center,
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                        overlayColor: Colors.transparent,
-                                      ),
-                                      child: const Text(
-                                        'OK',
-                                        style: TextStyle(
-                                          color: Color(0xFFFFFFFF),
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w300,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                    }
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Import',
-                    style: TextStyle(
-                      color: Color(0xFFFFFFFF),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   void _exportData() async {
     try {
       final nodes = _treeService.getAllNodes();
-      
-      // Convert to JSON
-      final List<Map<String, dynamic>> data = nodes.map((node) => {
-        'id': node.id,
-        'text': node.text,
-        'parentId': node.parentId,
-        'childrenIds': node.childrenIds,
-        'isCollapsed': node.isCollapsed,
-        'orderIndex': node.orderIndex,
-        'createdAt': node.createdAt.toIso8601String(),
-        'modifiedAt': node.modifiedAt.toIso8601String(),
-      }).toList();
-      
+
+      final List<Map<String, dynamic>> data = nodes
+          .map((node) => {
+                'id': node.id,
+                'text': node.text,
+                'parentId': node.parentId,
+                'childrenIds': node.childrenIds,
+                'isCollapsed': node.isCollapsed,
+                'orderIndex': node.orderIndex,
+                'createdAt': node.createdAt.toIso8601String(),
+                'modifiedAt': node.modifiedAt.toIso8601String(),
+              })
+          .toList();
+
       final jsonString = jsonEncode(data);
-      
-      // Copy to clipboard
+
       await Clipboard.setData(ClipboardData(text: jsonString));
-      
+
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Data copied to clipboard',
-              style: TextStyle(
-                color: Color(0xFFFFFFFF),
-                fontWeight: FontWeight.w300,
-              ),
-            ),
-            backgroundColor: Color(0xFF1C1C1C),
-            duration: Duration(seconds: 2),
-          ),
-        );
+        _showMessage('Data copied to clipboard');
       }
     } catch (e) {
       if (mounted) {
-        showDialog(
-          context: context,
-          barrierColor: Colors.transparent,
-          builder: (context) => AlertDialog(
-            backgroundColor: const Color(0xFF0C0C0C),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-            contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-            titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-            title: const Text(
-              'Export Failed',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Color(0xFFFFFFFF),
-                fontSize: 15,
-                fontWeight: FontWeight.w300,
-              ),
-            ),
-            content: SizedBox(
-              width: 280,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(height: 1, color: const Color(0xFF1C1C1C)),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Error: unexpected issue while exporting',
-                    style: TextStyle(
-                      color: Color(0xFF8C8C8C),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w300,
-                      letterSpacing: 0.3,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      style: TextButton.styleFrom(
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        overlayColor: Colors.transparent,
-                      ),
-                      child: const Text(
-                        'OK',
-                        style: TextStyle(
-                          color: Color(0xFFFFFFFF),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w300,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
+        _showMessage('Export failed');
       }
     }
   }
 
-
   void _clearAll() {
-    showDialog(
+    showCupertinoModalPopup<void>(
       context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF0C0C0C),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-        ),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-        contentPadding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-        title: const Text(
-          'Clear All Data',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 15,
-            fontWeight: FontWeight.w300,
-            letterSpacing: 0.3,
-          ),
-        ),
-        content: SizedBox(
-          width: 280,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: const [
-              Divider(height: 1, thickness: 1, color: Color(0xFF1C1C1C)),
-              SizedBox(height: 12),
-              Text(
-                'This will permanently delete all items. This cannot be undone.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Color(0xFF8C8C8C),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w300,
-                  letterSpacing: 0.3,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Cancel',
-                    style: TextStyle(
-                      color: Color(0xFF8C8C8C),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+      builder: (ctx) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 280),
+          child: CupertinoPopupSurface(
+            isSurfacePainted: true,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                color: AppColors.card,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'Clear All Data',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w300,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: TextButton(
-                  onPressed: () async {
-                    await _treeService.clearAll();
-                    if (context.mounted) {
-                      Navigator.pop(context);
-                      _loadTree();
-                    }
-                  },
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    overlayColor: Colors.transparent,
-                  ),
-                  child: const Text(
-                    'Delete All',
-                    style: TextStyle(
-                      color: Color(0xFF8b6b6b),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w300,
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: AppColors.cardOutline),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'This will permanently delete all items. This cannot be undone.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w300,
+                        letterSpacing: 0.3,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 12),
+                    ActionRow(
+                      label: 'Delete All',
+                      color: AppColors.destructive,
+                      onTap: () async {
+                        await _treeService.clearAll();
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                          _loadTree();
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 4),
+                    ActionRow(
+                      label: 'Cancel',
+                      color: AppColors.secondaryText,
+                      onTap: () => Navigator.pop(ctx),
+                    ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showMessage(String text) {
+    if (!mounted) return Future.value();
+
+    final safeText = text.length > 500 ? '${text.substring(0, 500)}...' : text;
+
+    return showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 270),
+          child: CupertinoPopupSurface(
+            isSurfacePainted: true,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Container(
+                color: AppColors.card,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        safeText,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w300,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: AppColors.cardOutline),
+                    const SizedBox(height: 8),
+                    ActionRow(
+                      label: 'OK',
+                      color: AppColors.primaryText,
+                      onTap: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

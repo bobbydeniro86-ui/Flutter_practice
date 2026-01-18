@@ -30,6 +30,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  bool _disposed = false;
+
   @override
   void initState() {
     super.initState();
@@ -38,12 +40,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    _disposed = true;
     widget.state.removeListener(_onStateChanged);
     super.dispose();
   }
 
   void _onStateChanged() {
-    if (mounted) setState(() {});
+    if (_disposed || !mounted) return;
+    setState(() {});
   }
 
   void _toggleOperator(AppState state, Operator op, bool v) {
@@ -65,14 +69,17 @@ class _SettingsPageState extends State<SettingsPage> {
       navigationBar: CupertinoNavigationBar(
         backgroundColor: Design.background,
         border: const Border(bottom: Design.hairline),
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          minimumSize: const Size(44, 44),
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Icon(
-            CupertinoIcons.back,
-            size: 16,
-            color: Design.primaryText,
+        leading: Transform.translate(
+          offset: const Offset(-12, 0),
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(44, 44),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Icon(
+              CupertinoIcons.back,
+              size: 16,
+              color: Design.primaryText,
+            ),
           ),
         ),
         middle: const Text('Settings', style: Design.title),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -33,29 +34,69 @@ class InventoryPage extends StatefulWidget {
 class _InventoryPageState extends State<InventoryPage> {
   String _searchQuery = '';
   InventoryFilter _filter = InventoryFilter.all;
+  
+  // Safety flags to prevent race conditions
+  bool _disposed = false;
+  bool _isProcessing = false;
 
-  bool get _isMobile => Platform.isAndroid || Platform.isIOS;
-
-  List<WordEntry> _getFilteredWords() {
-    final searchedWords = widget.words.where((w) {
-      return w.word.toLowerCase().contains(_searchQuery.toLowerCase());
-    }).toList();
-
-    List<WordEntry> filtered;
-    if (_filter == InventoryFilter.viewed) {
-      filtered = searchedWords.where((w) => w.viewed).toList();
-      // Sort by lastViewedTime descending (most recent first)
-      filtered.sort((a, b) {
-        final aTime = a.lastViewedTime ?? 0;
-        final bTime = b.lastViewedTime ?? 0;
-        return bTime.compareTo(aTime);
-      });
-    } else if (_filter == InventoryFilter.unviewed) {
-      filtered = searchedWords.where((w) => !w.viewed).toList();
-    } else {
-      filtered = searchedWords;
+  /// Safe platform check with fallback for web
+  bool get _isMobile {
+    try {
+      return Platform.isAndroid || Platform.isIOS;
+    } catch (e) {
+      // Platform not available (e.g., web)
+      return false;
     }
-    return filtered;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  /// Safe setState that checks if widget is still mounted
+  void _safeSetState(VoidCallback fn) {
+    if (!_disposed && mounted) {
+      setState(fn);
+    }
+  }
+
+  /// Gets filtered words with defensive null checking
+  List<WordEntry> _getFilteredWords() {
+    try {
+      // Defensive: ensure words list is not null
+      final words = widget.words;
+      if (words.isEmpty) return [];
+      
+      // Sanitize search query
+      final query = _searchQuery.toLowerCase().trim();
+      
+      final searchedWords = words.where((w) {
+        // Defensive: handle potential null/invalid words
+        if (!w.isValid) return false;
+        return query.isEmpty || w.word.toLowerCase().contains(query);
+      }).toList();
+
+      List<WordEntry> filtered;
+      if (_filter == InventoryFilter.viewed) {
+        filtered = searchedWords.where((w) => w.viewed).toList();
+        // Sort by lastViewedTime descending (most recent first)
+        filtered.sort((a, b) {
+          final aTime = a.lastViewedTime ?? 0;
+          final bTime = b.lastViewedTime ?? 0;
+          return bTime.compareTo(aTime);
+        });
+      } else if (_filter == InventoryFilter.unviewed) {
+        filtered = searchedWords.where((w) => !w.viewed).toList();
+      } else {
+        filtered = searchedWords;
+      }
+      return filtered;
+    } catch (e) {
+      if (kDebugMode) debugPrint('_getFilteredWords error: $e');
+      return [];
+    }
   }
 
   @override
@@ -201,20 +242,27 @@ class _InventoryPageState extends State<InventoryPage> {
     String label;
     int count;
 
-    if (filter == InventoryFilter.all) {
-      label = 'All';
-      count = widget.words.length;
-    } else if (filter == InventoryFilter.viewed) {
-      label = 'Viewed';
-      count = widget.words.where((w) => w.viewed).length;
-    } else {
-      label = 'Unviewed';
-      count = widget.words.where((w) => !w.viewed).length;
+    try {
+      if (filter == InventoryFilter.all) {
+        label = 'All';
+        count = widget.words.where((w) => w.isValid).length;
+      } else if (filter == InventoryFilter.viewed) {
+        label = 'Viewed';
+        count = widget.words.where((w) => w.isValid && w.viewed).length;
+      } else {
+        label = 'Unviewed';
+        count = widget.words.where((w) => w.isValid && !w.viewed).length;
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('_buildFilterChip error: $e');
+      label = filter == InventoryFilter.all ? 'All' 
+            : filter == InventoryFilter.viewed ? 'Viewed' : 'Unviewed';
+      count = 0;
     }
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _filter = filter),
+      onTap: () => _safeSetState(() => _filter = filter),
       onLongPress:
           filter == InventoryFilter.viewed ? _showResetViewedConfirm : null,
       child: Padding(
@@ -232,8 +280,18 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   Widget _buildWordTile(WordEntry w) {
+    // Defensive: Skip invalid entries
+    if (!w.isValid) {
+      return const SizedBox.shrink();
+    }
+    
     // Show normal color in viewed section, gray in all section
     final showAsGray = w.viewed && _filter == InventoryFilter.all;
+    
+    // Truncate extremely long words for display
+    final displayWord = w.word.length > 100 
+        ? '${w.word.substring(0, 100)}...' 
+        : w.word;
 
     return GestureDetector(
       onTap: () => _showOptionsDialog(context, w),
@@ -244,7 +302,7 @@ class _InventoryPageState extends State<InventoryPage> {
           children: [
             Expanded(
               child: Text(
-                w.word,
+                displayWord,
                 style: TextStyle(
                   color: showAsGray
                       ? AppColors.secondaryText
@@ -252,9 +310,10 @@ class _InventoryPageState extends State<InventoryPage> {
                   fontSize: 14,
                   fontWeight: FontWeight.w300,
                 ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-            // No trailing tick; keep lines clean in all sections
           ],
         ),
       ),
@@ -262,9 +321,11 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   void _showResetViewedConfirm() {
+    if (_disposed || _isProcessing) return;
+    
     showCupertinoModalPopup<bool>(
       context: context,
-      builder: (BuildContext context) => Center(
+      builder: (BuildContext dialogContext) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 270),
           child: CupertinoPopupSurface(
@@ -296,16 +357,18 @@ class _InventoryPageState extends State<InventoryPage> {
                   ActionRow(
                     label: 'Cancel',
                     color: AppColors.secondaryText,
-                    onTap: () => Navigator.pop(context),
+                    onTap: () => Navigator.pop(dialogContext),
                   ),
                   const SizedBox(height: 4),
                   ActionRow(
                     label: 'Reset',
                     color: AppColors.red,
                     onTap: () {
-                      Navigator.pop(context);
-                      widget.onResetViewed();
-                      setState(() {});
+                      Navigator.pop(dialogContext);
+                      if (!_disposed) {
+                        widget.onResetViewed();
+                        _safeSetState(() {});
+                      }
                     },
                   ),
                 ],
@@ -318,17 +381,57 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   void _copyAllWords() {
+    if (_disposed || _isProcessing) return;
+    
     if (widget.words.isEmpty) {
       _showMessage('No words to copy');
       return;
     }
-    final text = widget.words.map((w) => w.word).join(' ');
-    Clipboard.setData(ClipboardData(text: text)).then((_) {
-      _showMessage('Copied ${widget.words.length} words');
-    });
+    
+    _isProcessing = true;
+    
+    try {
+      // Filter out invalid words and limit size
+      final validWords = widget.words
+          .where((w) => w.isValid)
+          .take(10000) // Limit to prevent memory issues
+          .map((w) => w.word)
+          .toList();
+      
+      if (validWords.isEmpty) {
+        _showMessage('No valid words to copy');
+        _isProcessing = false;
+        return;
+      }
+      
+      final text = validWords.join(' ');
+      
+      // Limit clipboard size to 1MB
+      final safeText = text.length > 1000000 
+          ? text.substring(0, 1000000) 
+          : text;
+      
+      Clipboard.setData(ClipboardData(text: safeText)).then((_) {
+        if (!_disposed && mounted) {
+          _showMessage('Copied ${validWords.length} words');
+        }
+      }).catchError((e) {
+        if (kDebugMode) debugPrint('Clipboard error: $e');
+        if (!_disposed && mounted) {
+          _showMessage('Failed to copy words');
+        }
+      }).whenComplete(() {
+        _isProcessing = false;
+      });
+    } catch (e) {
+      if (kDebugMode) debugPrint('_copyAllWords error: $e');
+      _isProcessing = false;
+    }
   }
 
   Future<void> _downloadAllWords() async {
+    if (_disposed || _isProcessing) return;
+    
     if (!_isMobile) {
       await _showMessage('PDF sharing is available on Android and iOS only.');
       return;
@@ -338,25 +441,28 @@ class _InventoryPageState extends State<InventoryPage> {
       _showMessage('No words to download');
       return;
     }
+    
+    _isProcessing = true;
     bool sortAlpha = false;
+    
     final result = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (BuildContext context) {
-        return Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 270),
-            child: CupertinoPopupSurface(
-              isSurfacePainted: true,
-              child: Container(
-                color: AppColors.card,
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                child: StatefulBuilder(
-                  builder: (ctx, setStateDialog) => Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 6),
+        context: context,
+        builder: (BuildContext dialogContext) {
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 270),
+              child: CupertinoPopupSurface(
+                isSurfacePainted: true,
+                child: Container(
+                  color: AppColors.card,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                  child: StatefulBuilder(
+                    builder: (ctx, setStateDialog) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
                         child: Text(
                           'Download PDF',
                           maxLines: 1,
@@ -435,9 +541,27 @@ class _InventoryPageState extends State<InventoryPage> {
       },
     );
 
-    if (result != true) return;
+    if (result != true) {
+      _isProcessing = false;
+      return;
+    }
+    
+    if (_disposed) {
+      _isProcessing = false;
+      return;
+    }
 
-    final wordsList = widget.words.toList();
+    // Filter valid words and create a safe copy
+    final wordsList = widget.words
+        .where((w) => w.isValid)
+        .toList();
+    
+    if (wordsList.isEmpty) {
+      _showMessage('No valid words to download');
+      _isProcessing = false;
+      return;
+    }
+    
     if (sortAlpha) {
       wordsList.sort((a, b) => a.word.compareTo(b.word));
     }
@@ -454,8 +578,12 @@ class _InventoryPageState extends State<InventoryPage> {
                 spacing: 2,
                 runSpacing: 2,
                 children: wordsList
+                    .take(5000) // Limit words to prevent huge PDFs
                     .map((entry) => pw.Text(
-                          entry.word,
+                          // Truncate long words for PDF
+                          entry.word.length > 50 
+                              ? '${entry.word.substring(0, 50)}...' 
+                              : entry.word,
                           style: const pw.TextStyle(
                               fontSize: 9,
                               color: PdfColor.fromInt(0xFF000000)),
@@ -467,21 +595,39 @@ class _InventoryPageState extends State<InventoryPage> {
         ),
       );
 
-      await Printing.sharePdf(
-        bytes: await doc.save(),
-        filename: 'vocabulary_${DateTime.now().millisecondsSinceEpoch}.pdf',
-      );
-    } catch (e) {
-      if (mounted) {
-        _showMessage('Error generating PDF: $e');
+      final pdfBytes = await doc.save()
+          .timeout(const Duration(seconds: 30));
+      
+      if (_disposed) {
+        _isProcessing = false;
+        return;
       }
+      
+      await Printing.sharePdf(
+        bytes: pdfBytes,
+        filename: 'vocabulary_${DateTime.now().millisecondsSinceEpoch}.pdf',
+      ).timeout(const Duration(seconds: 60));
+    } on TimeoutException {
+      if (kDebugMode) debugPrint('PDF operation timed out');
+      if (mounted && !_disposed) {
+        _showMessage('PDF operation timed out');
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('PDF generation error: $e');
+      if (mounted && !_disposed) {
+        _showMessage('Error generating PDF');
+      }
+    } finally {
+      _isProcessing = false;
     }
   }
 
   void _showEmptyInventoryConfirm() {
+    if (_disposed || _isProcessing) return;
+    
     showCupertinoModalPopup<bool>(
       context: context,
-      builder: (BuildContext context) => Center(
+      builder: (BuildContext dialogContext) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 270),
           child: CupertinoPopupSurface(
@@ -513,16 +659,18 @@ class _InventoryPageState extends State<InventoryPage> {
                   ActionRow(
                     label: 'Cancel',
                     color: AppColors.secondaryText,
-                    onTap: () => Navigator.pop(context),
+                    onTap: () => Navigator.pop(dialogContext),
                   ),
                   const SizedBox(height: 4),
                   ActionRow(
                     label: 'Delete All',
                     color: AppColors.red,
                     onTap: () {
-                      Navigator.pop(context);
-                      widget.onEmpty();
-                      setState(() {});
+                      Navigator.pop(dialogContext);
+                      if (!_disposed) {
+                        widget.onEmpty();
+                        _safeSetState(() {});
+                      }
                     },
                   ),
                 ],
@@ -535,6 +683,18 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   void _showOptionsDialog(BuildContext context, WordEntry entry) {
+    if (_disposed || _isProcessing) return;
+    
+    // Defensive: verify entry is still in the list
+    if (!widget.words.contains(entry)) {
+      _showMessage('Word no longer exists');
+      return;
+    }
+    
+    final displayWord = entry.word.length > 50 
+        ? '${entry.word.substring(0, 50)}...' 
+        : entry.word;
+    
     showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => Center(
@@ -552,7 +712,7 @@ class _InventoryPageState extends State<InventoryPage> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Text(
-                      entry.word,
+                      displayWord,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
@@ -599,51 +759,63 @@ class _InventoryPageState extends State<InventoryPage> {
   }
 
   void _editWordDialog(WordEntry entry) async {
+    if (_disposed || _isProcessing) return;
+    
+    // Defensive: verify entry is still in the list
+    if (!widget.words.contains(entry)) {
+      _showMessage('Word no longer exists');
+      return;
+    }
+    
+    _isProcessing = true;
     final controller = TextEditingController(text: entry.word);
-    final result = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (ctx) {
-        String? errorText;
-        bool hasError = false;
-        return StatefulBuilder(
-          builder: (ctx, setStateDialog) {
-            final viewInsets = MediaQuery.viewInsetsOf(ctx);
-            return AnimatedPadding(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOut,
-              padding: EdgeInsets.only(bottom: viewInsets.bottom + 12),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  child: CupertinoPopupSurface(
-                    isSurfacePainted: true,
-                    child: Container(
-                      color: AppColors.card,
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: <Widget>[
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 6),
-                            child: Text(
-                              'Edit Word',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppColors.primaryText,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w300,
+    
+    try {
+      final result = await showCupertinoModalPopup<bool>(
+        context: context,
+        builder: (ctx) {
+          String? errorText;
+          bool hasError = false;
+          return StatefulBuilder(
+            builder: (ctx, setStateDialog) {
+              final viewInsets = MediaQuery.viewInsetsOf(ctx);
+              return AnimatedPadding(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                padding: EdgeInsets.only(bottom: viewInsets.bottom + 12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: CupertinoPopupSurface(
+                      isSurfacePainted: true,
+                      child: Container(
+                        color: AppColors.card,
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6),
+                              child: Text(
+                                'Edit Word',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.primaryText,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w300,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                          CupertinoTextField(
-                            controller: controller,
-                            autofocus: true,
-                            maxLines: 1,
-                            textInputAction: TextInputAction.done,
+                            const SizedBox(height: 12),
+                            CupertinoTextField(
+                              controller: controller,
+                              autofocus: true,
+                              maxLines: 1,
+                              maxLength: 500, // Limit word length
+                              textInputAction: TextInputAction.done,
                             style: const TextStyle(
                               color: AppColors.primaryText,
                               fontSize: 14,
@@ -747,74 +919,110 @@ class _InventoryPageState extends State<InventoryPage> {
       },
     );
 
-    if (result == true) {
-      final newWord = controller.text.trim().toLowerCase();
-      setState(() => entry.word = newWord);
-      widget.onEdit();
+      if (result == true && !_disposed) {
+        // Verify entry still exists before modifying
+        if (widget.words.contains(entry)) {
+          final newWord = controller.text.trim().toLowerCase();
+          _safeSetState(() => entry.word = newWord);
+          widget.onEdit();
+        }
+      }
+      
+      controller.dispose();
+    } catch (e) {
+      if (kDebugMode) debugPrint('_editWordDialog error: $e');
+      controller.dispose();
+    } finally {
+      _isProcessing = false;
     }
   }
 
   void _deleteWordDialog(WordEntry entry) async {
-    final confirm = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (ctx) => Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 270),
-          child: CupertinoPopupSurface(
-            isSurfacePainted: true,
-            child: Container(
-              color: AppColors.card,
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: <Widget>[
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: Text(
-                      'Delete Word',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.primaryText,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w300,
+    if (_disposed || _isProcessing) return;
+    
+    // Defensive: verify entry is still in the list
+    if (!widget.words.contains(entry)) {
+      _showMessage('Word no longer exists');
+      return;
+    }
+    
+    _isProcessing = true;
+    
+    try {
+      final confirm = await showCupertinoModalPopup<bool>(
+        context: context,
+        builder: (ctx) => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 270),
+            child: CupertinoPopupSurface(
+              isSurfacePainted: true,
+              child: Container(
+                color: AppColors.card,
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'Delete Word',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w300,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(height: 1, color: AppColors.cardOutline),
-                  const SizedBox(height: 8),
-                  ActionRow(
-                    label: 'Cancel',
-                    color: AppColors.secondaryText,
-                    onTap: () => Navigator.pop(ctx, false),
-                  ),
-                  const SizedBox(height: 4),
-                  ActionRow(
-                    label: 'Delete',
-                    color: AppColors.red,
-                    onTap: () => Navigator.pop(ctx, true),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Container(height: 1, color: AppColors.cardOutline),
+                    const SizedBox(height: 8),
+                    ActionRow(
+                      label: 'Cancel',
+                      color: AppColors.secondaryText,
+                      onTap: () => Navigator.pop(ctx, false),
+                    ),
+                    const SizedBox(height: 4),
+                    ActionRow(
+                      label: 'Delete',
+                      color: AppColors.red,
+                      onTap: () => Navigator.pop(ctx, true),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    if (confirm == true) {
-      setState(() => widget.words.remove(entry));
-      widget.onEdit();
+      if (confirm == true && !_disposed) {
+        // Verify entry still exists before removing
+        if (widget.words.contains(entry)) {
+          _safeSetState(() => widget.words.remove(entry));
+          widget.onEdit();
+        }
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('_deleteWordDialog error: $e');
+    } finally {
+      _isProcessing = false;
     }
   }
 
+  /// Shows a message dialog with safety checks
   Future<void> _showMessage(String text) {
+    if (_disposed || !mounted) return Future.value();
+    
+    // Sanitize text
+    final safeText = text.length > 500 ? '${text.substring(0, 500)}...' : text;
+    
     return showCupertinoModalPopup<void>(
       context: context,
-      builder: (BuildContext context) => Center(
+      builder: (BuildContext dialogContext) => Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 270),
           child: CupertinoPopupSurface(
@@ -829,7 +1037,7 @@ class _InventoryPageState extends State<InventoryPage> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     child: Text(
-                      text,
+                      safeText,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: AppColors.primaryText,
@@ -845,7 +1053,7 @@ class _InventoryPageState extends State<InventoryPage> {
                   ActionRow(
                     label: 'OK',
                     color: AppColors.primaryText,
-                    onTap: () => Navigator.of(context).pop(),
+                    onTap: () => Navigator.of(dialogContext).pop(),
                   ),
                 ],
               ),

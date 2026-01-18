@@ -18,7 +18,7 @@ class Expression {
         Operator.add => a + b,
         Operator.subtract => a - b,
         Operator.multiply => a * b,
-        Operator.divide => a ~/ b,
+        Operator.divide => b == 0 ? 0 : a ~/ b, // Guard division by zero
       };
 
   @override
